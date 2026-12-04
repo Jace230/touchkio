@@ -2,8 +2,44 @@ const fs = require("fs");
 const jszip = require("jszip");
 const crypto = require("crypto");
 const path = require("path");
+const MakerZIP = require("@electron-forge/maker-zip").default;
 
 const date = new Date().toISOString();
+
+class MakerJSZip extends MakerZIP {
+  async make({ dir, makeDir, appName, packageJSON, targetArch, targetPlatform }) {
+    const zipDir = ["darwin", "mas"].includes(targetPlatform) ? path.resolve(dir, `${appName}.app`) : dir;
+    const zipName = `${path.basename(dir)}-${packageJSON.version}.zip`;
+    const zipPath = path.resolve(makeDir, "zip", targetPlatform, targetArch, zipName);
+    await this.ensureFile(zipPath);
+
+    const zip = new jszip();
+    const addDirectory = async (directory, archiveDirectory = "") => {
+      const entries = await fs.promises.readdir(directory, { withFileTypes: true });
+      if (!entries.length && archiveDirectory) {
+        zip.folder(archiveDirectory);
+      }
+      for (const entry of entries) {
+        const sourcePath = path.join(directory, entry.name);
+        const archivePath = path.posix.join(archiveDirectory, entry.name);
+        if (entry.isDirectory()) {
+          zip.folder(archivePath);
+          await addDirectory(sourcePath, archivePath);
+        } else if (entry.isSymbolicLink()) {
+          zip.file(archivePath, await fs.promises.readlink(sourcePath), { unixPermissions: 0o120777 });
+        } else if (entry.isFile()) {
+          const stats = await fs.promises.stat(sourcePath);
+          zip.file(archivePath, await fs.promises.readFile(sourcePath), { unixPermissions: stats.mode & 0o777 });
+        }
+      }
+    };
+
+    await addDirectory(zipDir);
+    const options = { type: "nodebuffer", compression: "DEFLATE", compressionOptions: { level: 9 }, platform: "UNIX" };
+    await fs.promises.writeFile(zipPath, await zip.generateAsync(options));
+    return [zipPath];
+  }
+}
 
 const generateBuildFile = (platform, arch, maker) => {
   const package = fs.readFileSync(path.join(__dirname, "package.json"), "utf8");
@@ -20,7 +56,16 @@ const generateBuildFile = (platform, arch, maker) => {
 
 module.exports = {
   packagerConfig: {
-    ignore: [".github", ".gitignore", "install.sh", "forge.config.js"],
+    ignore: [
+      /^\/out(?:\/|$)/,
+      /^\/\.git(?:\/|$)/,
+      /^\/\.github(?:\/|$)/,
+      /^\/\.idea(?:\/|$)/,
+      /^\/\.gitignore$/,
+      /^\/install\.sh$/,
+      /^\/forge\.config\.js$/,
+      /^\/yarn\.lock$/,
+    ],
   },
   makers: [
     {
@@ -34,16 +79,14 @@ module.exports = {
         },
       },
     },
-    {
-      name: "@electron-forge/maker-zip",
-    },
+    new MakerJSZip(),
   ],
   publishers: [
     {
       name: "@electron-forge/publisher-github",
       config: {
         repository: {
-          owner: "leukipp",
+          owner: "jace230",
           name: "touchkio",
         },
         draft: true,
