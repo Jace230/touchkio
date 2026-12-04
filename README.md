@@ -31,6 +31,7 @@ Moreover, the device running the **kiosk application** also offers several **Hom
   - [x] Show network interfaces and addresses.
   - [x] List all available system package upgrades.
   - [x] Multi-webpage switching and url navigation.
+  - [x] Navigate Home Assistant dashboard views without reloading the webview.
   - [x] Volume control for connected audio outputs.
   - [x] Execute system reboot and shutdown commands.
   - [x] Monitor battery, temperature, processor and memory usage.

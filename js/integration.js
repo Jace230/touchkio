@@ -69,6 +69,8 @@ const init = async () => {
       initShutdown();
       initReboot();
       initRefresh();
+      initPagePrevious();
+      initPageNext();
       initKiosk();
       initTheme();
       initWidget();
@@ -425,6 +427,66 @@ const initRefresh = () => {
         console.verbose("Refreshing webview...");
         hardware.setDisplayStatus("ON", () => {
           EVENTS.emit("reloadView");
+        });
+      }
+    })
+    .subscribe(config.command_topic);
+};
+
+/**
+ * Initializes the previous page button and handles the execute logic.
+ *
+ * @returns {void}
+ */
+const initPagePrevious = () => {
+  const root = `${INTEGRATION.root}/page_previous`;
+  const config = {
+    name: "Previous Page",
+    unique_id: `${INTEGRATION.node}_page_previous`,
+    command_topic: `${root}/execute`,
+    icon: "mdi:page-previous",
+    device: INTEGRATION.device,
+  };
+  if (ARGS.app_disable.includes("mqtt_page_previous")) {
+    removeConfig("button", config, true);
+    return;
+  }
+  publishConfig("button", config, true)
+    .on("message", (topic) => {
+      if (topic === config.command_topic) {
+        console.verbose("Navigating to previous page...");
+        hardware.setDisplayStatus("ON", () => {
+          EVENTS.emit("previousView");
+        });
+      }
+    })
+    .subscribe(config.command_topic);
+};
+
+/**
+ * Initializes the next page button and handles the execute logic.
+ *
+ * @returns {void}
+ */
+const initPageNext = () => {
+  const root = `${INTEGRATION.root}/page_next`;
+  const config = {
+    name: "Next Page",
+    unique_id: `${INTEGRATION.node}_page_next`,
+    command_topic: `${root}/execute`,
+    icon: "mdi:page-next",
+    device: INTEGRATION.device,
+  };
+  if (ARGS.app_disable.includes("mqtt_page_next")) {
+    removeConfig("button", config, true);
+    return;
+  }
+  publishConfig("button", config, true)
+    .on("message", (topic) => {
+      if (topic === config.command_topic) {
+        console.verbose("Navigating to next page...");
+        hardware.setDisplayStatus("ON", () => {
+          EVENTS.emit("nextView");
         });
       }
     })

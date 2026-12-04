@@ -46,6 +46,9 @@ global.WEBVIEW = global.WEBVIEW || {
     navigation: {
       enabled: null,
     },
+    dashboard: {
+      count: 0,
+    },
     screenshot: {
       data: null,
       changed: null,
@@ -415,6 +418,64 @@ const updateView = () => {
   });
   EVENTS.emit("updatePage");
   update();
+  updateDashboard();
+};
+
+/**
+ * Finds the Home Assistant Lovelace root in the active page.
+ *
+ * @returns {HTMLElement|null}
+ */
+const findDashboardRoot = () => {
+  const find = (root) => {
+    if (!root?.querySelectorAll) {
+      return null;
+    }
+    for (const element of root.querySelectorAll("*")) {
+      if (element.localName === "hui-root") {
+        return element;
+      }
+      if (element.shadowRoot) {
+        const found = find(element.shadowRoot);
+        if (found) {
+          return found;
+        }
+      }
+    }
+    return null;
+  };
+  return find(document);
+};
+
+/**
+ * Updates the number of Lovelace views available in the active webview.
+ *
+ * @returns {Promise<void>}
+ */
+const updateDashboard = async () => {
+  const view = WEBVIEW.views[WEBVIEW.viewActive];
+  if (!view) {
+    return;
+  }
+  let count = 0;
+  try {
+    count = await view.webContents.executeJavaScript(
+      `(() => {
+        const findDashboardRoot = ${findDashboardRoot.toString()};
+        const views = findDashboardRoot()?.lovelace?.config?.views;
+        return Array.isArray(views) ? views.length : 0;
+      })()`,
+    );
+    if (view !== WEBVIEW.views[WEBVIEW.viewActive]) {
+      return;
+    }
+  } catch {}
+  if (view !== WEBVIEW.views[WEBVIEW.viewActive]) {
+    return;
+  }
+  WEBVIEW.tracker.dashboard.count = Number.isInteger(count) ? count : 0;
+  updatePager();
+  updateNavigation();
 };
 
 /**
@@ -449,14 +510,21 @@ const updateStatus = () => {
  * @returns {void}
  */
 const updatePager = () => {
+  const dashboardPaging = WEBVIEW.viewUrls.length <= 2 && WEBVIEW.tracker.dashboard.count > 1;
+  const wrappingPaging = WEBVIEW.viewUrls.length > 2 || dashboardPaging;
+
   // Disable pager buttons
   WEBVIEW.pager.webContents.send("button-disabled", {
     id: "previous",
-    disabled: WEBVIEW.viewActive <= 1,
+    disabled: !wrappingPaging && WEBVIEW.viewActive <= 1,
   });
   WEBVIEW.pager.webContents.send("button-disabled", {
     id: "next",
-    disabled: WEBVIEW.viewActive >= WEBVIEW.viewUrls.length - 1,
+    disabled: !wrappingPaging && WEBVIEW.viewActive >= WEBVIEW.viewUrls.length - 1,
+  });
+  WEBVIEW.pager.webContents.send("data-theme", {
+    theme:
+      WEBVIEW.tracker.pager.enabled && (WEBVIEW.viewUrls.length > 2 || dashboardPaging) ? WEBVIEW.pagerTheme : "hidden",
   });
 };
 
@@ -491,25 +559,27 @@ const updateNavigation = () => {
   const view = WEBVIEW.views[WEBVIEW.viewActive];
   const defaultUrl = WEBVIEW.viewUrls[WEBVIEW.viewActive];
   const currentUrl = view.webContents.getURL();
+  const dashboardPaging = WEBVIEW.viewUrls.length <= 2 && WEBVIEW.tracker.dashboard.count > 1;
+  const wrappingPaging = WEBVIEW.viewUrls.length > 2 || dashboardPaging;
 
   // Hide pager buttons
   WEBVIEW.navigation.webContents.send("button-hidden", {
     id: "previous",
-    hidden: WEBVIEW.viewUrls.length <= 2,
+    hidden: WEBVIEW.viewUrls.length <= 2 && !dashboardPaging,
   });
   WEBVIEW.navigation.webContents.send("button-hidden", {
     id: "next",
-    hidden: WEBVIEW.viewUrls.length <= 2,
+    hidden: WEBVIEW.viewUrls.length <= 2 && !dashboardPaging,
   });
 
   // Disable pager buttons
   WEBVIEW.navigation.webContents.send("button-disabled", {
     id: "previous",
-    disabled: WEBVIEW.viewActive <= 1,
+    disabled: !wrappingPaging && WEBVIEW.viewActive <= 1,
   });
   WEBVIEW.navigation.webContents.send("button-disabled", {
     id: "next",
-    disabled: WEBVIEW.viewActive >= WEBVIEW.viewUrls.length - 1,
+    disabled: !wrappingPaging && WEBVIEW.viewActive >= WEBVIEW.viewUrls.length - 1,
   });
 
   // Update url text
@@ -694,7 +764,13 @@ const previousView = () => {
   if (!WEBVIEW.viewActive) {
     return;
   }
-  if (WEBVIEW.viewActive > 1) {
+  if (WEBVIEW.viewUrls.length <= 2) {
+    navigateDashboard(-1);
+    return;
+  }
+  if (WEBVIEW.viewActive <= 1) {
+    WEBVIEW.viewActive = WEBVIEW.views.length - 1;
+  } else {
     WEBVIEW.viewActive--;
   }
   updateView();
@@ -709,10 +785,63 @@ const nextView = () => {
   if (!WEBVIEW.viewActive) {
     return;
   }
-  if (WEBVIEW.viewActive < WEBVIEW.views.length - 1) {
+  if (WEBVIEW.viewUrls.length <= 2) {
+    navigateDashboard(1);
+    return;
+  }
+  if (WEBVIEW.viewActive >= WEBVIEW.views.length - 1) {
+    WEBVIEW.viewActive = 1;
+  } else {
     WEBVIEW.viewActive++;
   }
   updateView();
+};
+
+/**
+ * Navigates to the next or previous Lovelace view without reloading the webview.
+ *
+ * @param {number} delta - Direction to navigate, either -1 or 1.
+ * @returns {void}
+ */
+const navigateDashboard = (delta) => {
+  if (!WEBVIEW.viewActive || WEBVIEW.viewUrls.length > 2) {
+    return;
+  }
+  const view = WEBVIEW.views[WEBVIEW.viewActive];
+  const script = `(() => {
+    const findDashboardRoot = ${findDashboardRoot.toString()};
+    const root = findDashboardRoot();
+    const views = root?.lovelace?.config?.views;
+    const currentIndex = Number(root?._curView);
+    if (!Array.isArray(views) || views.length <= 1 || !Number.isInteger(currentIndex) || currentIndex < 0 || currentIndex >= views.length) {
+      return false;
+    }
+    const nextIndex = (currentIndex + (${delta}) + views.length) % views.length;
+    const currentPath = views[currentIndex]?.path || String(currentIndex);
+    const nextPath = views[nextIndex]?.path || String(nextIndex);
+    const pathname = window.location.pathname.replace(/\\/+$/, "");
+    const suffix = "/" + encodeURIComponent(currentPath);
+    const basePath = pathname.endsWith(suffix) ? pathname.slice(0, -suffix.length) : pathname;
+    const target = new URL(window.location.href);
+    target.pathname = (basePath + "/" + encodeURIComponent(nextPath)).replace(/\\/{2,}/g, "/");
+    if (typeof root.hass?.navigate === "function") {
+      try {
+        root.hass.navigate(target.pathname + target.search + target.hash);
+        return true;
+      } catch {}
+    }
+    window.history.pushState(null, "", target.href);
+    window.dispatchEvent(new Event("location-changed"));
+    return true;
+  })()`;
+  view.webContents
+    .executeJavaScript(script)
+    .then((navigated) => {
+      if (!navigated) {
+        console.verbose("Dashboard Navigation: No Lovelace views available");
+      }
+    })
+    .catch((error) => console.warn("Dashboard Navigation Error:", error.message));
 };
 
 /**
@@ -801,7 +930,7 @@ const resizeView = async () => {
       height: pager.height - header.height - (WEBVIEW.tracker.navigation.enabled ? navigation.height : 0),
     });
     WEBVIEW.pager.webContents.send("data-theme", {
-      theme: WEBVIEW.viewUrls.length > 2 ? WEBVIEW.pagerTheme : "hidden",
+      theme: WEBVIEW.viewUrls.length > 2 || WEBVIEW.tracker.dashboard.count > 1 ? WEBVIEW.pagerTheme : "hidden",
     });
   } else {
     WEBVIEW.pager.setBounds({ x: 0, y: 0, width: 0, height: 0 });
@@ -1396,6 +1525,8 @@ const appEvents = async () => {
 
   // Handle global events
   EVENTS.on("reloadView", reloadView);
+  EVENTS.on("previousView", previousView);
+  EVENTS.on("nextView", nextView);
   EVENTS.on("updateView", updateView);
   EVENTS.on("updateDisplay", () => {
     const status = hardware.getDisplayStatus();
