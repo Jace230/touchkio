@@ -1,5 +1,6 @@
 const mqtt = require("mqtt");
 const hardware = require("./hardware");
+const dashboardNavigation = require("./dashboard-navigation");
 const { app } = require("electron");
 
 global.INTEGRATION = global.INTEGRATION || {
@@ -71,6 +72,7 @@ const init = async () => {
       initRefresh();
       initPagePrevious();
       initPageNext();
+      initPageDefault();
       initKiosk();
       initTheme();
       initWidget();
@@ -491,6 +493,22 @@ const initPageNext = () => {
       }
     })
     .subscribe(config.command_topic);
+};
+
+/**
+ * Initializes the default dashboard button and handles the execute logic.
+ *
+ * @returns {void}
+ */
+const initPageDefault = () => {
+  dashboardNavigation.initDefaultDashboardButton({
+    integration: INTEGRATION,
+    disabled: ARGS.app_disable.includes("mqtt_page_default"),
+    publishConfig,
+    removeConfig,
+    hardware,
+    events: EVENTS,
+  });
 };
 
 /**

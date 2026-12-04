@@ -4,12 +4,13 @@
     "description": "Home Assistant Touch Kiosk",
     "homepage": "https://github.com/jace230/touchkio",
     "author": "jace230",
-    "version": "1.6.1",
+    "version": "1.6.2",
     "license": "MIT",
     "main": "index.js",
     "scripts": {
         "start": "electron . --web-url=https://demo.home-assistant.io,https://demo.immichkiosk.app --trace-warnings",
-        "build": "electron-forge make --arch arm64,x64"
+        "build": "electron-forge make --arch arm64,x64",
+        "test": "node --test"
     },
     "prettier": {
         "printWidth": 120

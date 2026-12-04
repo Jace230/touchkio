@@ -3,6 +3,7 @@ const axios = require("axios");
 const https = require("https");
 const hardware = require("./hardware");
 const integration = require("./integration");
+const dashboardNavigation = require("./dashboard-navigation");
 const {
   app,
   nativeTheme,
@@ -422,32 +423,6 @@ const updateView = () => {
 };
 
 /**
- * Finds the Home Assistant Lovelace root in the active page.
- *
- * @returns {HTMLElement|null}
- */
-const findDashboardRoot = () => {
-  const find = (root) => {
-    if (!root?.querySelectorAll) {
-      return null;
-    }
-    for (const element of root.querySelectorAll("*")) {
-      if (element.localName === "hui-root") {
-        return element;
-      }
-      if (element.shadowRoot) {
-        const found = find(element.shadowRoot);
-        if (found) {
-          return found;
-        }
-      }
-    }
-    return null;
-  };
-  return find(document);
-};
-
-/**
  * Updates the number of Lovelace views available in the active webview.
  *
  * @returns {Promise<void>}
@@ -461,7 +436,7 @@ const updateDashboard = async () => {
   try {
     count = await view.webContents.executeJavaScript(
       `(() => {
-        const findDashboardRoot = ${findDashboardRoot.toString()};
+        const findDashboardRoot = ${dashboardNavigation.findDashboardRoot.toString()};
         const views = findDashboardRoot()?.lovelace?.config?.views;
         return Array.isArray(views) ? views.length : 0;
       })()`,
@@ -798,46 +773,37 @@ const nextView = () => {
 };
 
 /**
- * Navigates to the next or previous Lovelace view without reloading the webview.
+ * Navigates to the default Lovelace view without switching webviews.
  *
- * @param {number} delta - Direction to navigate, either -1 or 1.
  * @returns {void}
  */
-const navigateDashboard = (delta) => {
-  if (!WEBVIEW.viewActive || WEBVIEW.viewUrls.length > 2) {
+const defaultView = () => {
+  if (!WEBVIEW.viewActive) {
+    return;
+  }
+  navigateDashboard("default", true);
+};
+
+/**
+ * Navigates to the next or previous Lovelace view without reloading the webview.
+ *
+ * @param {number|string} target - Direction to navigate, either -1, 1, or 'default'.
+ * @param {boolean} [includeMultipleViews] - Whether to navigate when multiple webviews are configured.
+ * @returns {void}
+ */
+const navigateDashboard = (target, includeMultipleViews = false) => {
+  if (!WEBVIEW.viewActive || (!includeMultipleViews && WEBVIEW.viewUrls.length > 2)) {
     return;
   }
   const view = WEBVIEW.views[WEBVIEW.viewActive];
-  const script = `(() => {
-    const findDashboardRoot = ${findDashboardRoot.toString()};
-    const root = findDashboardRoot();
-    const views = root?.lovelace?.config?.views;
-    const currentIndex = Number(root?._curView);
-    if (!Array.isArray(views) || views.length <= 1 || !Number.isInteger(currentIndex) || currentIndex < 0 || currentIndex >= views.length) {
-      return false;
-    }
-    const nextIndex = (currentIndex + (${delta}) + views.length) % views.length;
-    const currentPath = views[currentIndex]?.path || String(currentIndex);
-    const nextPath = views[nextIndex]?.path || String(nextIndex);
-    const pathname = window.location.pathname.replace(/\\/+$/, "");
-    const suffix = "/" + encodeURIComponent(currentPath);
-    const basePath = pathname.endsWith(suffix) ? pathname.slice(0, -suffix.length) : pathname;
-    const target = new URL(window.location.href);
-    target.pathname = (basePath + "/" + encodeURIComponent(nextPath)).replace(/\\/{2,}/g, "/");
-    if (typeof root.hass?.navigate === "function") {
-      try {
-        root.hass.navigate(target.pathname + target.search + target.hash);
-        return true;
-      } catch {}
-    }
-    window.history.pushState(null, "", target.href);
-    window.dispatchEvent(new Event("location-changed"));
-    return true;
-  })()`;
+  if (!view) {
+    return;
+  }
+  const script = dashboardNavigation.createDashboardNavigationScript(target);
   view.webContents
     .executeJavaScript(script)
     .then((navigated) => {
-      if (!navigated) {
+      if (navigated === false) {
         console.verbose("Dashboard Navigation: No Lovelace views available");
       }
     })
@@ -1525,8 +1491,11 @@ const appEvents = async () => {
 
   // Handle global events
   EVENTS.on("reloadView", reloadView);
-  EVENTS.on("previousView", previousView);
-  EVENTS.on("nextView", nextView);
+  dashboardNavigation.registerDashboardEvents(EVENTS, {
+    previous: previousView,
+    next: nextView,
+    default: defaultView,
+  });
   EVENTS.on("updateView", updateView);
   EVENTS.on("updateDisplay", () => {
     const status = hardware.getDisplayStatus();

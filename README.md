@@ -32,6 +32,7 @@ Moreover, the device running the **kiosk application** also offers several **Hom
   - [x] List all available system package upgrades.
   - [x] Multi-webpage switching and url navigation.
   - [x] Navigate Home Assistant dashboard views without reloading the webview.
+  - [x] Return to the default Home Assistant dashboard view via MQTT.
   - [x] Volume control for connected audio outputs.
   - [x] Execute system reboot and shutdown commands.
   - [x] Monitor battery, temperature, processor and memory usage.
@@ -154,6 +155,7 @@ To broadcast your local sensor data to Home Assistant, you can use the following
 
 When you start the application with the MQTT arguments, the Home Assistant auto-discovery feature will automatically add controls and sensors that can be used for further integration.
 You can find them under **Settings** -> **Devices and Services** -> **Devices** by searching for **TouchKio**.
+The **Default Dashboard** button returns the active Home Assistant dashboard to its first view without reloading the webview. Its command topic is `touchkio/<node>/page_default/execute`; add `mqtt_page_default` to `--app-disable` to remove it.
 
 For example:
 ```bash
